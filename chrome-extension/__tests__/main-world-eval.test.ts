@@ -316,4 +316,24 @@ describe("runMainWorldEval (service-worker side)", () => {
     );
     expect(jest.getTimerCount()).toBe(0);
   });
+
+  it('wraps a rejected injection carrying the raw "call to eval() blocked by CSP" in the honest page-CSP message (2026-12-12 transcript regression)', async () => {
+    exec().mockRejectedValue(new Error("call to eval() blocked by CSP"));
+    const r = await runMainWorldEval(1, "() => 1", [], 10000);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("The page's Content-Security-Policy forbids eval");
+    expect(r.error).toContain('engine:"cdp"');
+    expect(r.error).not.toBe("call to eval() blocked by CSP");
+  });
+
+  it("isRawEvalCspRefusal matches the known Chromium wordings and nothing else", async () => {
+    const { isRawEvalCspRefusal } = require("../main-world-eval");
+    expect(isRawEvalCspRefusal("call to eval() blocked by CSP")).toBe(true);
+    expect(isRawEvalCspRefusal("call to Function.constructor blocked by CSP")).toBe(true);
+    expect(isRawEvalCspRefusal("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source")).toBe(true);
+    expect(isRawEvalCspRefusal("Frame with ID 0 was removed.")).toBe(false);
+    expect(isRawEvalCspRefusal("boom")).toBe(false);
+    expect(isRawEvalCspRefusal(undefined)).toBe(false);
+    expect(isRawEvalCspRefusal("")).toBe(false);
+  });
 });

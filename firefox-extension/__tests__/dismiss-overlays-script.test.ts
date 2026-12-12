@@ -65,3 +65,41 @@ test("nothing present → ok:true, empty dismissed, no method", () => {
   const r = dismissOverlays(document);
   expect(r).toEqual({ ok: true, dismissed: [], method: undefined });
 });
+
+test("shadow DOM: a reject control by id inside a shadow root is clicked (Phase 1 reaches shadow trees)", () => {
+  const host = document.createElement("div");
+  const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = `<button id="onetrust-reject-all-handler">Reject All</button>`;
+  document.body.appendChild(host);
+  let clicked = false;
+  root.querySelector("#onetrust-reject-all-handler")!
+    .addEventListener("click", () => { clicked = true; });
+  const r = dismissOverlays(document);
+  expect(clicked).toBe(true);
+  expect(r.method).toBe("reject");
+  expect(r.dismissed).toContain("OneTrust");
+});
+
+test("shadow DOM: a known overlay node inside a shadow root is removed (Phase 3 reaches shadow trees)", () => {
+  const host = document.createElement("div");
+  const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = `<div id="onetrust-consent-sdk"><p>cookies</p></div>`;
+  document.body.appendChild(host);
+  const r = dismissOverlays(document);
+  expect(r.method).toBe("remove");
+  expect(root.querySelector("#onetrust-consent-sdk")).toBeNull();
+});
+
+test("shadow DOM: a generic aria-modal inside a shadow root with a text reject is clicked, not removed", () => {
+  const host = document.createElement("div");
+  const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = `<div role="dialog" aria-modal="true"><button>Decline</button></div>`;
+  document.body.appendChild(host);
+  let clicked = false;
+  root.querySelector("button")!.addEventListener("click", () => { clicked = true; });
+  const r = dismissOverlays(document);
+  expect(clicked).toBe(true);
+  expect(r.dismissed).toContain("modal:reject");
+  // The dialog itself stays (reject click, like the light-DOM path).
+  expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+});

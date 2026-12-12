@@ -10,11 +10,7 @@ import { StepResult } from "./humanize/run-human-input";
 import { dispatchMouseMoveStep, typeCharStep, readElementScreenRect } from "./injected/humanize-steps";
 import { runHumanInput, HumanInputDeps } from "./humanize/run-human-input";
 import { mousePath, typingPlan, Point } from "./humanize/motion-model";
-import {
-  buildDialogPageScript,
-  buildEmulatePageScript,
-  evalInIsolatedWorld,
-} from "./injected/page-world";
+import { evalInIsolatedWorld } from "./injected/page-world";
 import { performFileUpload } from "./injected/upload-script";
 import {
   performPointAction,
@@ -24,6 +20,7 @@ import {
 import { selectOption } from "./injected/select-option-script";
 import { dismissOverlays } from "./injected/dismiss-overlays-script";
 import { extractPageContent } from "./injected/page-content-script";
+import { pageHasText } from "./injected/page-text-script";
 
 // Guard against duplicate injection in the same isolated world.
 if ((window as any).__bcmcpContentScriptLoaded) {
@@ -31,43 +28,10 @@ if ((window as any).__bcmcpContentScriptLoaded) {
 } else {
   (window as any).__bcmcpContentScriptLoaded = true;
 
-  // Helper to inject a script into the page's MAIN world and poll for a result.
-  // Used by handle-dialog and emulate. (evaluate-script no longer goes through
-  // here: the service worker runs it with scripting.executeScript({world:"MAIN"}),
-  // see main-world-eval.ts.)
-  async function runInPageWorld(
-    pageScript: string,
-    resultAttr: string,
-    timeoutMs: number
-  ): Promise<{ ok: boolean; value?: any; error?: string }> {
-    const script = document.createElement("script");
-    script.textContent = pageScript;
-    (document.documentElement || document.head || document.body).appendChild(script);
-    script.remove();
-
-    return new Promise((resolve) => {
-      const start = Date.now();
-      const check = () => {
-        const el = document.documentElement;
-        const result = el.getAttribute(resultAttr);
-        if (result) {
-          el.removeAttribute(resultAttr);
-          try {
-            resolve(JSON.parse(result));
-          } catch {
-            resolve({ ok: false, error: "Failed to parse result" });
-          }
-          return;
-        }
-        if (Date.now() - start > timeoutMs) {
-          resolve({ ok: false, error: "Timed out waiting for the script result (the function may be hanging or awaiting a promise that never resolves)." });
-          return;
-        }
-        setTimeout(check, 100);
-      };
-      check();
-    });
-  }
+  // handle-dialog / emulate no longer go through here: the service worker runs
+  // their page scripts with scripting.executeScript({world:"MAIN"}) (see
+  // message-handler.ts + main-world-eval.ts). A <script> element created from
+  // this isolated world is refused by Chromium on every page.
 
   // Read element rect for screenshot cropping; also the humanized cursor path's
   // target and the CDP engine's resolveUidCenter. The uid may be stamped inside
@@ -199,13 +163,14 @@ if ((window as any).__bcmcpContentScriptLoaded) {
     const needles = Array.isArray(text) ? text : [text];
     const deadline = Date.now() + timeoutMs;
     while (true) {
-      const body = document.body && document.body.innerText;
-      if (body) {
-        for (const n of needles) {
-          if (body.includes(n)) {
-            return { found: true, matched: n };
-          }
-        }
+      // Shadow-aware probe: innerText alone never sees text inside a shadow
+      // root, so the needle could exist and never match. pageHasText keeps
+      // the native read as its fast path and walks the flat tree only when a
+      // reachable shadow root is present. (When the caller passes
+      // timeoutMs: 0 this is exactly one check, as before.)
+      const hit = pageHasText(document, needles);
+      if (hit != null) {
+        return { found: true, matched: hit };
       }
       if (Date.now() >= deadline) {
         return { found: false };
@@ -216,18 +181,39 @@ if ((window as any).__bcmcpContentScriptLoaded) {
 
   // Find and highlight text using window.find.
   function findAndHighlightText(queryPhrase: string): { count: number } {
+    // window.find(text, caseSensitive, backwards, wrapAround): with wrapAround
+    // true the search NEVER returns false once a match exists — it cycles back
+    // to the first match forever (the old loop here hung the content script on
+    // any page containing the phrase). Count WITHOUT wrap, then step backwards
+    // (with wrap) once so the first match ends up selected, which is also where
+    // a user expects the highlight to land. The cap is a belt-and-braces bound
+    // against a pathological page (e.g. a find that keeps matching inserted
+    // text): 10k matches is far beyond any real page.
+    const MAX_FIND_MATCHES = 10000;
+    const find = (window as any).find as (
+      text: string,
+      caseSensitive: boolean,
+      backwards: boolean,
+      wrapAround: boolean
+    ) => boolean;
     let count = 0;
-    // window.find is non-standard but available in Chrome.
-    // Keep searching until no more matches.
-    while ((window as any).find(queryPhrase, false, false, true)) {
+    while (count < MAX_FIND_MATCHES && find(queryPhrase, false, false, false)) {
       count++;
     }
-    // LIMITATION: window.find leaves only the LAST match selected/highlighted —
-    // Chrome has no equivalent of Firefox's browser.find.highlightResults that
-    // highlights every match. `count` is accurate (we iterate every match), but
-    // visually only the final occurrence is highlighted. Approximating
-    // "highlight all" would require wrapping matches in <mark> spans and
-    // restoring the DOM afterward; deferred as low priority.
+    if (count > 0) {
+      // Selection sits on the last match. Collapse it to its start and search
+      // forward once more: the first match is selected again (the same spot
+      // a fresh find from the top of the page would land on).
+      const sel = window.getSelection();
+      if (sel) sel.collapseToStart();
+      find(queryPhrase, false, false, false);
+    }
+    // LIMITATION: window.find leaves only the FIRST match selected/highlighted
+    // — Chrome has no equivalent of Firefox's browser.find.highlightResults
+    // that highlights every match. `count` is accurate, but visually only the
+    // first occurrence is highlighted. Approximating "highlight all" would
+    // require wrapping matches in <mark> spans and restoring the DOM
+    // afterward; deferred as low priority.
     return { count };
   }
 
@@ -397,29 +383,8 @@ if ((window as any).__bcmcpContentScriptLoaded) {
             break;
           }
 
-          case "handleDialog": {
-            const result = await runInPageWorld(
-              buildDialogPageScript(message.action, message.promptText, message.resultAttr),
-              message.resultAttr,
-              message.timeoutMs
-            );
-            sendResponse(result);
-            break;
-          }
-
-          case "emulate": {
-            const result = await runInPageWorld(
-              buildEmulatePageScript(
-                message.geolocation,
-                message.userAgent,
-                message.resultAttr
-              ),
-              message.resultAttr,
-              message.timeoutMs
-            );
-            sendResponse(result);
-            break;
-          }
+          // "handleDialog" / "emulate" content-script cases were removed with
+          // the MAIN-world migration (see runInPageWorld note above).
 
           case "waitForText": {
             const result = await waitForText(message.text, message.timeoutMs);

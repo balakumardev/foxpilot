@@ -189,6 +189,58 @@ describe("MessageHandler (chrome) — foreground-tab preservation", () => {
         noOfResults: 3,
       });
     });
+
+    it("the content script's findHighlight case counts WITHOUT wrapAround so it terminates when matches exist (regression: the wrapAround loop hung the content script on any page containing the phrase)", async () => {
+      // Drive the REAL content-script listener: import content-script.ts,
+      // capture the chrome.runtime.onMessage listener it registers, stub
+      // window.find with real semantics (wrapAround=true cycles forever once
+      // a match exists — the old bug; without wrap it ends), then send the
+      // findHighlight message and await its reply.
+      const listeners: Array<(m: any, s: any, r: (v: any) => void) => unknown> = [];
+      (chrome.runtime.onMessage.addListener as jest.Mock).mockImplementation(
+        (fn: (m: any, s: any, r: (v: any) => void) => unknown) => {
+          listeners.push(fn);
+        }
+      );
+      let pos = 0;
+      const TOTAL = 3;
+      const find = jest.fn(
+        (_text: string, _cs: boolean, _back: boolean, wrap: boolean) => {
+          if (pos < TOTAL) {
+            pos++;
+            return true;
+          }
+          if (wrap) {
+            pos = 1;
+            return true;
+          }
+          return false;
+        }
+      );
+      (window as any).find = find;
+      const collapseToStart = jest.fn();
+      (window as any).getSelection = () => ({ collapseToStart });
+
+      jest.isolateModules(() => {
+        require("../content-script");
+      });
+      (chrome.runtime.onMessage.addListener as jest.Mock).mockImplementation(
+        () => {}
+      );
+      const listener = listeners[listeners.length - 1];
+      expect(listener).toBeDefined();
+
+      const reply: any = await new Promise((resolve) => {
+        listener({ type: "findHighlight", queryPhrase: "needle" }, {}, resolve);
+      });
+
+      expect(reply).toEqual({ count: TOTAL });
+      // The counting loop must never pass wrapAround=true (that never ends).
+      expect(find.mock.calls.every((c) => c[3] === false)).toBe(true);
+      // ...and it re-selects the first match (collapse + one forward find).
+      expect(collapseToStart).toHaveBeenCalled();
+      delete (window as any).find;
+    });
   });
 
   describe("host access when the browser has not granted the page's origin", () => {
@@ -1356,6 +1408,155 @@ describe("MessageHandler (chrome) — foreground-tab preservation", () => {
           functionSource: "(a) => a + 1",
           args: [1],
         });
+      });
+
+      it('a rejected injection carrying the raw "call to eval() blocked by CSP" is wrapped in the honest page-CSP message, not leaked verbatim (2026-12-12 transcript)', async () => {
+        (browser as any).scripting.executeScript.mockRejectedValue(
+          new Error("call to eval() blocked by CSP")
+        );
+        await evalCall({ world: "main" }, "m11");
+        const r = lastEvalResult("m11");
+        expect(r.ok).toBe(false);
+        expect(r.error).toContain("The page's Content-Security-Policy forbids eval");
+        expect(r.error).toContain("call to eval() blocked by CSP");
+        expect(r.error).not.toBe("call to eval() blocked by CSP");
+      });
+    });
+
+    describe("handle-dialog / emulate via the MAIN world (regression: dead inline-<script> route)", () => {
+      // Before this fix both commands asked the content script to append an
+      // inline <script> element. Chromium 140 refuses those on EVERY page (an
+      // isolated-world <script> is governed by the extension CSP), so the
+      // arming script never ran and every call timed out. They now run their
+      // builder IIFE through scripting.executeScript({world:"MAIN"}), exactly
+      // like evaluate-script world:"main".
+      beforeEach(() => {
+        (browser as any).scripting.executeScript = jest.fn();
+        (browser.permissions.contains as jest.Mock).mockResolvedValue(true);
+      });
+      afterEach(() => {
+        (browser as any).scripting.executeScript = jest.fn().mockResolvedValue([]);
+      });
+
+      const actionResult = (id: string) =>
+        (transport.sendResourceToServer as jest.Mock).mock.calls.find(
+          (c: any[]) => c[0].correlationId === id
+        )![0];
+
+      it("handle-dialog arms via MAIN-world executeScript and never messages the content script", async () => {
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 9,
+          url: "https://example.com/page",
+        });
+        (browser as any).scripting.executeScript.mockResolvedValue([
+          { frameId: 0, result: { ok: true, value: null } },
+        ]);
+
+        await messageHandler.handleDecodedMessage({
+          cmd: "handle-dialog",
+          tabId: 9,
+          action: "accept",
+          promptText: "yes",
+          correlationId: "d1",
+        } as ServerMessageRequest);
+
+        const exec = (browser as any).scripting.executeScript as jest.Mock;
+        expect(exec).toHaveBeenCalledTimes(1);
+        const injection = exec.mock.calls[0][0];
+        expect(injection.world).toBe("MAIN");
+        expect(injection.target).toEqual({ tabId: 9 });
+        expect(injection.func).toBe(mainWorldEval);
+        // args[0] is the dialog-arming page script for THIS action/text,
+        // wrapped as a function EXPRESSION: mainWorldEval compiles
+        // "(" + source + ")", and the bare IIFE statement would be a
+        // SyntaxError there ("Unexpected token ';'" — live-proven).
+        const pageScript = injection.args[0] as string;
+        expect(pageScript.startsWith("function () {")).toBe(true);
+        expect(pageScript).toContain("window.confirm = function () { return true; }");
+        expect(pageScript).toContain('"yes"');
+        expect(() => new Function("return (" + pageScript + ")")).not.toThrow();
+        expect(injection.args[1]).toEqual([]);
+        // No content-script message, no resultAttr polling.
+        expect(browser.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(actionResult("d1")).toMatchObject({
+          resource: "action-result",
+          ok: true,
+        });
+      });
+
+      it("handle-dialog dismiss arms confirm->false, and a page-arming failure surfaces as ok:false", async () => {
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 9,
+          url: "https://example.com/page",
+        });
+        (browser as any).scripting.executeScript.mockResolvedValue([
+          { frameId: 0, result: { ok: false, error: "Cannot set properties of null" } },
+        ]);
+
+        await messageHandler.handleDecodedMessage({
+          cmd: "handle-dialog",
+          tabId: 9,
+          action: "dismiss",
+          correlationId: "d2",
+        } as ServerMessageRequest);
+
+        const injection = ((browser as any).scripting.executeScript as jest.Mock)
+          .mock.calls[0][0];
+        expect(injection.args[0]).toContain("function () {");
+        expect(injection.args[0]).toContain(
+          "window.confirm = function () { return false; }"
+        );
+        expect(() => new Function("return (" + injection.args[0] + ")")).not.toThrow();
+        expect(actionResult("d2")).toMatchObject({
+          ok: false,
+          error: "Cannot set properties of null",
+        });
+      });
+
+      it("emulate installs the geolocation shim via MAIN-world executeScript", async () => {
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 9,
+          url: "https://example.com/page",
+        });
+        (browser as any).scripting.executeScript.mockResolvedValue([
+          { frameId: 0, result: { ok: true, value: null } },
+        ]);
+
+        await messageHandler.handleDecodedMessage({
+          cmd: "emulate",
+          tabId: 9,
+          geolocation: { latitude: 12.5, longitude: 77.5 },
+          correlationId: "e1",
+        } as ServerMessageRequest);
+
+        const exec = (browser as any).scripting.executeScript as jest.Mock;
+        expect(exec).toHaveBeenCalledTimes(1);
+        const injection = exec.mock.calls[0][0];
+        expect(injection.world).toBe("MAIN");
+        expect(injection.args[0]).toContain("navigator.geolocation.getCurrentPosition");
+        expect(injection.args[0]).toContain("12.5");
+        expect(() => new Function("return (" + injection.args[0] + ")")).not.toThrow();
+        expect(browser.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(actionResult("e1")).toMatchObject({ ok: true });
+      });
+
+      it("emulate with no geolocation and no userAgent still runs (empty arm) and reports ok", async () => {
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 9,
+          url: "https://example.com/page",
+        });
+        (browser as any).scripting.executeScript.mockResolvedValue([
+          { frameId: 0, result: { ok: true, value: null } },
+        ]);
+
+        await messageHandler.handleDecodedMessage({
+          cmd: "emulate",
+          tabId: 9,
+          correlationId: "e2",
+        } as ServerMessageRequest);
+
+        expect(browser.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(actionResult("e2")).toMatchObject({ ok: true });
       });
     });
   });

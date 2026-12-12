@@ -21,6 +21,7 @@ jest.mock("../cdp-eval", () => ({ cdpEval: jest.fn() }));
 import { mockBrowser } from "./setup";
 import { MessageHandler } from "../message-handler";
 import { navigateAndSettle, waitForTabReady } from "../nav-ready";
+import { pageTextProbe, deepMatchesProbed } from "../injected/page-text-script";
 import type { ExtensionTransport } from "../transport";
 import type { ServerMessageRequest } from "@foxpilot/common";
 
@@ -149,5 +150,29 @@ describe("chrome navigate-tab settle", () => {
       pendingUrl: "https://dash.cloudflare.com/x",
     });
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("waitForText/waitForSelector inject the SHADOW-AWARE probes (regression: innerText/querySelector never saw shadow content)", async () => {
+    (mockBrowser.tabs.get as jest.Mock).mockResolvedValue({ url: "https://dash.cloudflare.com/home", status: "complete" });
+    (mockBrowser.scripting.executeScript as jest.Mock).mockResolvedValue([{ result: true }]);
+    const req: ServerMessageRequest = {
+      cmd: "navigate-tab", tabId: 7, url: "https://dash.cloudflare.com/x",
+      waitForText: "ShadowLabel", waitForSelector: ".shadow-btn", timeoutMs: 0, correlationId: "c7",
+    } as any;
+    await handler.handleDecodedMessage(req);
+    const calls = (mockBrowser.scripting.executeScript as jest.Mock).mock.calls;
+    const funcs = calls.map((c: any[]) => c[0].func);
+    // The injected funcs must BE the self-contained probes: an arrow closure
+    // capturing them would serialize to a dangling reference in the page.
+    expect(funcs).toContain(pageTextProbe);
+    expect(funcs).toContain(deepMatchesProbed);
+    // ...with the right single arguments.
+    const textCall = calls.find((c: any[]) => c[0].func === pageTextProbe);
+    const selCall = calls.find((c: any[]) => c[0].func === deepMatchesProbed);
+    expect(textCall[0].args).toEqual(["ShadowLabel"]);
+    expect(selCall[0].args).toEqual([".shadow-btn"]);
+    // Both answered true → no mismatch folded into the reported url.
+    const sent = (transport.sendResourceToServer as jest.Mock).mock.calls[0][0];
+    expect(sent.url).toBe("https://dash.cloudflare.com/home");
   });
 });

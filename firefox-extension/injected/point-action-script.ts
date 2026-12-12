@@ -314,8 +314,9 @@ export function performPointAction(
     }
 
     function isEditable(el: Element): boolean {
-      const tag = el.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      // localName, not tagName: XHTML documents keep the lowercase spelling.
+      const tag = el.localName;
+      if (tag === "input" || tag === "textarea" || tag === "select") {
         return true;
       }
       return (el as { isContentEditable?: boolean }).isContentEditable === true;
@@ -493,7 +494,7 @@ export function performPointAction(
 
     function nativeSetValue(el: Element, value: string): void {
       const proto =
-        el.tagName === "TEXTAREA"
+        el.localName === "textarea"
           ? win!.HTMLTextAreaElement.prototype
           : win!.HTMLInputElement.prototype;
       const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
@@ -1060,8 +1061,9 @@ export function performPointAction(
         }
       });
       const text = args.text;
-      const tag = el.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") {
+      // localName, not tagName: XHTML documents keep the lowercase spelling.
+      const tag = el.localName;
+      if (tag === "input" || tag === "textarea") {
         // Framework-safe native-setter append + input (mirrors action-script.ts).
         const current = ((el as { value?: string }).value || "") as string;
         nativeSetValue(el, current + text);

@@ -20,6 +20,90 @@ export function dismissOverlays(
     const dismissed: string[] = [];
     const win = doc.defaultView as (Window & typeof globalThis) | null;
 
+    // --- shadow-DOM reach (open + closed roots) ---
+    // Consent banners/modals increasingly live inside web components; every
+    // phase below queries through deepQueryAll/deepQuery instead of
+    // doc.querySelector*, which never enter a shadow root. Two-phase like the
+    // uid resolvers: open roots first, closed roots only on a miss.
+    // Elements allowed to host a shadow root (attachShadow's list) plus autonomous custom elements —
+    // the closed-root APIs are only worth calling for these.
+    const SHADOW_HOST_TAGS: Record<string, true> = { article: true, aside: true, blockquote: true, body: true,
+      div: true, footer: true, h1: true, h2: true, h3: true, h4: true, h5: true, h6: true, header: true,
+      main: true, nav: true, p: true, section: true, span: true };
+
+    // Open root, else a closed root via the extension-only APIs (content-script world only):
+    // Firefox exposes a read-only `openOrClosedShadowRoot` PROPERTY (Fx 63+); Chrome exposes
+    // `chrome.dom.openOrClosedShadowRoot(el)` (Chrome 88+, no permission). Neither exists in the page world.
+    // PERF (measured): chrome.dom.openOrClosedShadowRoot costs 2.5-8.6 µs per call and div/span are host
+    // candidates, so walks memoize the closed-root probe PER INJECTED-FUNCTION CALL. The cache is declared
+    // inside the exported function (never module scope). Async selectOption must not reuse it across awaits.
+    const closedRootCache = new Map<Element, ShadowRoot | null>();
+    function shadowRootOf(el: Element): ShadowRoot | null {
+      const open = (el as any).shadowRoot as ShadowRoot | null | undefined;
+      if (open) return open;
+      const tag = el.localName;
+      if (tag.indexOf("-") < 0 && !SHADOW_HOST_TAGS[tag]) return null;
+      if (closedRootCache.has(el)) return closedRootCache.get(el) as ShadowRoot | null;
+      let found: ShadowRoot | null = null;
+      try { const ff = (el as any).openOrClosedShadowRoot; if (ff) found = ff as ShadowRoot; } catch (_) {}
+      if (!found) {
+        try {
+          const dom = (globalThis as any).chrome && (globalThis as any).chrome.dom;
+          if (dom && typeof dom.openOrClosedShadowRoot === "function") found = (dom.openOrClosedShadowRoot(el) as ShadowRoot) || null;
+        } catch (_) {}
+      }
+      closedRootCache.set(el, found);
+      return found;
+    }
+    // Every element matching `sel` in `root`'s tree and, recursively, in every
+    // shadow tree under it. `closed` selects which roots to enter.
+    function collectAll(root: Document | ShadowRoot, sel: string, closed: boolean, out: Element[]): void {
+      let hits: NodeListOf<Element>;
+      try {
+        hits = root.querySelectorAll(sel);
+      } catch (e) {
+        return; // invalid selector (internal constants only — defensive)
+      }
+      for (let i = 0; i < hits.length; i++) out.push(hits[i]);
+      const all = root.querySelectorAll("*");
+      for (let i = 0; i < all.length; i++) {
+        const sr = closed ? shadowRootOf(all[i]) : ((all[i] as any).shadowRoot as ShadowRoot | null);
+        if (sr) collectAll(sr, sel, closed, out);
+      }
+    }
+    function deepQueryAll(sel: string): Element[] {
+      const out: Element[] = [];
+      collectAll(doc, sel, false, out);
+      if (out.length === 0) collectAll(doc, sel, true, out);
+      return out;
+    }
+    function deepQuery(sel: string): Element | null {
+      const ow = deepQueryAll(sel);
+      return ow.length ? ow[0] : null;
+    }
+    // Controls inside `container` — including inside shadow trees under it —
+    // matching the reject-control selector set, in document order.
+    function deepControls(container: Element): Element[] {
+      const sel = 'button, [role="button"], a[href], input[type="button"], input[type="submit"]';
+      const out: Element[] = [];
+      const own = container.querySelectorAll(sel);
+      for (let i = 0; i < own.length; i++) out.push(own[i]);
+      const sr = shadowRootOf(container);
+      if (sr) {
+        const inner = sr.querySelectorAll(sel);
+        for (let i = 0; i < inner.length; i++) out.push(inner[i]);
+        const hosts = sr.querySelectorAll("*");
+        for (let i = 0; i < hosts.length; i++) {
+          const nested = shadowRootOf(hosts[i]);
+          if (nested) {
+            const hits = nested.querySelectorAll(sel);
+            for (let j = 0; j < hits.length; j++) out.push(hits[j]);
+          }
+        }
+      }
+      return out;
+    }
+
     function isVisible(el: Element): boolean {
       if (win && typeof win.getComputedStyle === "function") {
         try {
@@ -34,7 +118,7 @@ export function dismissOverlays(
       return true;
     }
     function clickIfPresent(selector: string): boolean {
-      const btn = doc.querySelector(selector) as HTMLElement | null;
+      const btn = deepQuery(selector) as HTMLElement | null;
       if (btn && isVisible(btn)) {
         try {
           btn.click();
@@ -50,9 +134,7 @@ export function dismissOverlays(
     function clickRejectByText(container: Element): boolean {
       const rejectRe =
         /(reject|decline|refuse|deny|necessary only|only necessary|essential only|reject all|decline all|do not (accept|agree))/i;
-      const controls = container.querySelectorAll(
-        'button, [role="button"], a[href], input[type="button"], input[type="submit"]'
-      );
+      const controls = deepControls(container);
       for (let i = 0; i < controls.length; i++) {
         const c = controls[i] as HTMLElement;
         const label =
@@ -73,7 +155,7 @@ export function dismissOverlays(
       return false;
     }
     function removeAll(selector: string): boolean {
-      const nodes = doc.querySelectorAll(selector);
+      const nodes = deepQueryAll(selector);
       let removed = false;
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
@@ -137,7 +219,7 @@ export function dismissOverlays(
       ["#qc-cmp2-container", "Quantcast"],
     ];
     for (let i = 0; i < rejectContainers.length; i++) {
-      const c = doc.querySelector(rejectContainers[i][0]);
+      const c = deepQuery(rejectContainers[i][0]);
       if (c && isVisible(c) && clickRejectByText(c)) {
         dismissed.push(rejectContainers[i][1]);
         return { ok: true, dismissed, method: "reject" };
@@ -166,7 +248,7 @@ export function dismissOverlays(
     }
 
     // Generic aria-modal dialogs (prefer a text reject; else remove).
-    const modals = doc.querySelectorAll(
+    const modals = deepQueryAll(
       '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
     );
     for (let i = 0; i < modals.length; i++) {

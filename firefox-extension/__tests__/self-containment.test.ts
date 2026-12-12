@@ -53,6 +53,12 @@ import {
 import { selectOption } from "../injected/select-option-script";
 import { dismissOverlays } from "../injected/dismiss-overlays-script";
 import { extractPageContent } from "../injected/page-content-script";
+import {
+  pageHasText,
+  deepMatches,
+  pageTextProbe,
+  deepMatchesProbed,
+} from "../injected/page-text-script";
 import { fetchInTab, abortFetchInTab } from "../injected/fetch-in-tab-script";
 
 // Tokens that must never appear in the stringified source of an injected
@@ -81,6 +87,10 @@ const INJECTED_FUNCTIONS: ReadonlyArray<[string, (...args: any[]) => any]> = [
   ["selectOption", selectOption as unknown as (...args: any[]) => any],
   ["dismissOverlays", dismissOverlays as unknown as (...args: any[]) => any],
   ["extractPageContent", extractPageContent as unknown as (...args: any[]) => any],
+  ["pageHasText", pageHasText as unknown as (...args: any[]) => any],
+  ["deepMatches", deepMatches as unknown as (...args: any[]) => any],
+  ["pageTextProbe", pageTextProbe as unknown as (...args: any[]) => any],
+  ["deepMatchesProbed", deepMatchesProbed as unknown as (...args: any[]) => any],
   ["fetchInTab", fetchInTab as unknown as (...args: any[]) => any],
   ["abortFetchInTab", abortFetchInTab as unknown as (...args: any[]) => any],
 ];

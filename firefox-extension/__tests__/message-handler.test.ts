@@ -2442,6 +2442,40 @@ describe("MessageHandler", () => {
       ).rejects.toThrow("Domain in tab URL is in the deny list");
       expect(browser.tabs.executeScript).not.toHaveBeenCalled();
     });
+
+    it("injects the SHADOW-AWARE probe, not body.innerText (regression: shadow-tree needles never matched)", async () => {
+      (browser.storage.local.get as jest.Mock).mockResolvedValue({
+        config: automationConfig,
+      });
+      (browser.tabs.get as jest.Mock).mockResolvedValue({
+        id: 123,
+        url: "https://example.com",
+      });
+      (browser.tabs.executeScript as jest.Mock).mockResolvedValue(["ShadowLabel"]);
+
+      await messageHandler.handleDecodedMessage({
+        cmd: "wait-for-text",
+        tabId: 123,
+        text: "ShadowLabel",
+        correlationId: "c-shadow",
+      } as ServerMessageRequest);
+
+      const call = (browser.tabs.executeScript as jest.Mock).mock.calls[0];
+      const code = call[1].code as string;
+      // The stringified pageHasText probe: walks shadow roots (composed tree).
+      // (It still reads innerText as its guarded fast path — what must be gone
+      // is the OLD inline probe, whose entire body was a substring test over
+      // document.body.innerText with no shadow walk at all.)
+      expect(code).toContain("pageHasText");
+      expect(code).toContain("shadowRootOf");
+      expect(code).toContain(JSON.stringify(["ShadowLabel"]));
+      expect(code).not.toContain("document.body.innerText");
+      expect(mockClient.sendResourceToServer).toHaveBeenCalledWith({
+        resource: "wait-for-text-result",
+        correlationId: "c-shadow",
+        found: true,
+      });
+    });
   });
 
   describe("evaluate-script command", () => {

@@ -126,6 +126,7 @@ describe("injected/* is mirrored across the two extensions", () => {
     "fetch-in-tab-script.ts",
     "humanize-steps.ts",
     "page-content-script.ts",
+    "page-text-script.ts",
     "point-action-script.ts",
     "screenshot-script.ts",
     "select-option-script.ts",

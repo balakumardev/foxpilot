@@ -69,9 +69,17 @@ import {
 } from "./cdp-input";
 import { cdpEval } from "./cdp-eval";
 import { runMainWorldEval } from "./main-world-eval";
+import {
+  buildDialogPageScript,
+  buildEmulatePageScript,
+} from "./injected/page-world";
 import { allSitesRequestUrl, allSitesMissingMessage } from "./all-sites-access";
 import { raceInputAgainstNavigation } from "./nav-race";
 import { resolveTabFetchTarget, runFetchInTab } from "./tab-fetch";
+import {
+  pageTextProbe,
+  deepMatchesProbed,
+} from "./injected/page-text-script";
 import { CAPTURE_MIN_GAP_MS, ViewportCapturer } from "./viewport-capture";
 import {
   waitForTabReady,
@@ -116,6 +124,41 @@ const CDP_SCREENSHOT_TIMEOUT_MS = 6000;
 const MAX_FULL_PAGE_TILES = 30;
 const UPLOAD_TIMEOUT_MS = 15000;
 const PAGE_SETUP_TIMEOUT_MS = 5000;
+
+/**
+ * Turns a `runMainWorldEval` outcome for a handle-dialog/emulate page script
+ * into the `{ ok, error }` the action-result carries. The builder IIFEs write
+ * their verdict as JSON onto `documentElement[data-bcmcp-result-*]`; running
+ * them through MAIN-world executeScript returns that write as the eval value
+ * only when the page script's own try/catch captured it — actually it returns
+ * `undefined` (the IIFE returns nothing), so the outcome's `value` is null.
+ * The honest signal is therefore the outcome itself: a compiled-and-ran IIFE
+ * yields `ok:true` (overrides installed, attribute written); a throw outside
+ * the IIFE's guard, a CSP refusal, or a timeout yields `ok:false` with the
+ * reason. The resultAttr argument is kept for signature stability with the
+ * builders and future-proofing if they ever return a value.
+ */
+function pageSetupResult(
+  outcome: { ok: boolean; value?: unknown; error?: string },
+  _resultAttr: string
+): { ok: boolean; error?: string } {
+  if (outcome.ok) {
+    return { ok: true };
+  }
+  return { ok: false, error: outcome.error ?? "page setup failed" };
+}
+
+/**
+ * Wraps a builder IIFE (`(function () { ... })();`) as a function EXPRESSION
+ * for `runMainWorldEval`, which compiles `"(" + source + ")"`. Feeding the
+ * IIFE statement straight in yields `((function(){})();)` — a SyntaxError at
+ * the trailing semicolon ("Unexpected token ';'", live-proven 2026-12-12:
+ * handle-dialog/emulate would have failed on every page). As a function body
+ * the IIFE is an ordinary expression statement and runs identically.
+ */
+function asMainWorldFunction(script: string): string {
+  return "function () { " + script + "\n}";
+}
 
 function isNavigableUrl(url: string): boolean {
   let parsed: URL;
@@ -1866,14 +1909,23 @@ export class MessageHandler {
     }
     await this.checkForUrlPermission(tab.url);
 
+    // Run the dialog-arming IIFE in the page's MAIN world via
+    // scripting.executeScript — the same route evaluate-script world:"main"
+    // uses. The old route (content script appends an inline <script>) is
+    // refused by Chromium on every page: a <script> element created from the
+    // isolated world is governed by the EXTENSION's own CSP, so the script
+    // never ran and the poll timed out. The builder still writes its result
+    // onto a resultAttr; here the return value rides the executeScript
+    // result instead, so parse that attribute out of the outcome.
     const resultAttr = `data-bcmcp-result-${Date.now()}-${++evalKeyCounter}`;
-    const result = await sendMessageToTab(tabId, {
-      type: "handleDialog",
-      action,
-      promptText,
-      resultAttr,
-      timeoutMs: PAGE_SETUP_TIMEOUT_MS,
-    });
+    const pageScript = buildDialogPageScript(action, promptText, resultAttr);
+    const outcome = await runMainWorldEval(
+      tabId,
+      asMainWorldFunction(pageScript),
+      [],
+      PAGE_SETUP_TIMEOUT_MS
+    );
+    const result = pageSetupResult(outcome, resultAttr);
 
     await this.client.sendResourceToServer({
       resource: "action-result",
@@ -1905,14 +1957,21 @@ export class MessageHandler {
       }
     }
 
+    // Same MAIN-world route as handleDialog (see there): the inline-<script>
+    // route is refused by Chromium on every page.
     const resultAttr = `data-bcmcp-result-${Date.now()}-${++evalKeyCounter}`;
-    const result = await sendMessageToTab(tabId, {
-      type: "emulate",
-      geolocation: opts.geolocation,
-      userAgent: opts.userAgent,
-      resultAttr,
-      timeoutMs: PAGE_SETUP_TIMEOUT_MS,
-    });
+    const pageScript = buildEmulatePageScript(
+      opts.geolocation,
+      opts.userAgent,
+      resultAttr
+    );
+    const outcome = await runMainWorldEval(
+      tabId,
+      asMainWorldFunction(pageScript),
+      [],
+      PAGE_SETUP_TIMEOUT_MS
+    );
+    const result = pageSetupResult(outcome, resultAttr);
 
     await this.client.sendResourceToServer({
       resource: "action-result",
@@ -2355,9 +2414,15 @@ export class MessageHandler {
       }
       if (waitForSelector) {
         try {
+          // Shadow-aware: a selector matching only inside a shadow tree must
+          // count (the old document.querySelector probe never saw it). The
+          // selector still cannot cross a shadow boundary (standard CSS).
+          // deepMatchesProbed adapts (doc, selector) to the (selector) shape
+          // executeScript's func receives — injecting deepMatches directly
+          // would pass the selector string as `doc`.
           const r = await chrome.scripting.executeScript({
             target: { tabId },
-            func: (s: string) => !!document.querySelector(s),
+            func: deepMatchesProbed,
             args: [waitForSelector],
           });
           selOk = !!(r && r[0] && (r[0] as { result?: unknown }).result);
@@ -2367,9 +2432,14 @@ export class MessageHandler {
       }
       if (waitForText) {
         try {
+          // Shadow-aware text probe (see pageTextProbe): innerText alone
+          // never sees shadow-tree text. The injected func must be the
+          // self-contained probe itself — an arrow closure capturing
+          // pageHasText would serialize to a reference to a binding that does
+          // not exist in the page.
           const r = await chrome.scripting.executeScript({
             target: { tabId },
-            func: (t: string) => (document.body?.innerText || "").includes(t),
+            func: pageTextProbe,
             args: [waitForText],
           });
           textOk = !!(r && r[0] && (r[0] as { result?: unknown }).result);

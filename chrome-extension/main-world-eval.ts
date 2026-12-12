@@ -117,6 +117,14 @@ export const MAIN_WORLD_EVAL_NO_RESULT_MESSAGE = "evaluation produced no result.
  * the last resort. `browserMessage` is the browser's own refusal text, kept so the
  * agent can see which directive said no.
  */
+/** True for the browser's raw page-CSP eval-refusal texts (any build's wording). */
+export function isRawEvalCspRefusal(message: string | undefined): boolean {
+  if (!message) return false;
+  return /call to (?:eval|Function).*blocked by CSP|blocked by CSP|unsafe-eval/i.test(
+    message
+  );
+}
+
 export function cspBlockedEvalMessage(browserMessage?: string): string {
   const said = (browserMessage || "").trim().slice(0, 300);
   return (
@@ -157,7 +165,19 @@ export async function runMainWorldEval(
     timer = setTimeout(() => resolve("timeout"), timeoutMs);
   });
   try {
-    const raced = await Promise.race([injection, timeout]);
+    const raced = await Promise.race([injection, timeout]).catch((err: unknown) => {
+      // A rejected injection whose message is the browser's raw eval/CSP
+      // refusal ("call to eval() blocked by CSP", seen 2026-12-12) gets the
+      // same wrapped honest message instead of leaking verbatim. Other
+      // rejections (tab closed, no host access) propagate to the caller.
+      const message = err instanceof Error ? err.message : String(err);
+      if (isRawEvalCspRefusal(message)) {
+        return [{ result: { ok: false, error: message, cspBlocked: true } }] as Array<{
+          result?: MainWorldEvalResult;
+        }>;
+      }
+      throw err;
+    });
     if (raced === "timeout") {
       return { ok: false, error: MAIN_WORLD_EVAL_TIMEOUT_MESSAGE };
     }
@@ -166,6 +186,14 @@ export async function runMainWorldEval(
       return { ok: false, error: MAIN_WORLD_EVAL_NO_RESULT_MESSAGE };
     }
     if (outcome.cspBlocked) {
+      return { ok: false, error: cspBlockedEvalMessage(outcome.error) };
+    }
+    // Some Chromium builds surface the page-CSP eval refusal as a REJECTED
+    // executeScript promise ("call to eval() blocked by CSP") instead of the
+    // in-page EvalError caught above — the race settles with that rejection
+    // before reaching here, so this branch is belt-and-braces for a resolved
+    // outcome carrying the raw text. Wrap it in the same honest message.
+    if (!outcome.ok && isRawEvalCspRefusal(outcome.error)) {
       return { ok: false, error: cspBlockedEvalMessage(outcome.error) };
     }
     return { ok: !!outcome.ok, value: outcome.value, error: outcome.error };

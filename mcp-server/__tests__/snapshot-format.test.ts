@@ -173,6 +173,43 @@ describe("formatSnapshotResult: empty-tree disambiguation via docState", () => {
     expect(text).toContain('readyState="unknown"');
   });
 
+  it("echoes the active query on a 0-element loaded reply so the agent can tell filter-miss from no-controls (2026-11-30 session)", () => {
+    const out = formatSnapshotResult({
+      snapshot: "",
+      isTruncated: false,
+      total: 0,
+      docState: { readyState: "complete", url: "https://example.com/settings", bodyChildren: 42 },
+      query: { textContains: "Verified" },
+    }) as Out;
+    const text = out.content[0].text;
+    expect(text).toContain('query: textContains="Verified"');
+    expect(text).toContain("A filter was active");
+    expect(text).toContain("get-tab-web-content");
+    // And NOT the unfiltered advice (which would mislead: a filter WAS passed).
+    expect(text).not.toContain("controls may live in an iframe");
+  });
+
+  it("echoes selector/rootSelector/offset too, and stays silent without a query", () => {
+    const withQuery = formatSnapshotResult({
+      snapshot: "",
+      isTruncated: false,
+      total: 0,
+      docState: { readyState: "complete", url: "https://example.com/", bodyChildren: 3 },
+      query: { selector: "input[type=file]", rootSelector: "#main", offset: 40 },
+    }) as Out;
+    const text = withQuery.content[0].text;
+    expect(text).toContain('selector="input[type=file]"');
+    expect(text).toContain('rootSelector="#main"');
+    expect(text).toContain("offset=40");
+
+    const noQuery = fmt(0, {
+      readyState: "complete",
+      url: "https://example.com/article",
+      bodyChildren: 42,
+    });
+    expect(noQuery).not.toContain("query:");
+  });
+
   it("caveats a non-empty tree read off a still-loading document", () => {
     const text = fmt(
       5,

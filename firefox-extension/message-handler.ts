@@ -20,6 +20,11 @@ import {
 import { selectOption } from "./injected/select-option-script";
 import { dismissOverlays } from "./injected/dismiss-overlays-script";
 import { extractPageContent } from "./injected/page-content-script";
+import {
+  pageHasText,
+  pageTextProbe,
+  deepMatchesProbed,
+} from "./injected/page-text-script";
 import { dispatchMouseMoveStep, typeCharStep, readElementScreenRect } from "./injected/humanize-steps";
 import { runHumanInput, HumanInputDeps, StepResult } from "./humanize/run-human-input";
 import { mousePath, typingPlan, Point } from "./humanize/motion-model";
@@ -2182,8 +2187,10 @@ export class MessageHandler {
       }
       if (waitForSelector) {
         try {
+          // Shadow-aware (see deepMatchesProbed): a selector matching only
+          // inside a shadow tree counts; it still cannot cross a boundary.
           const r = await execWithReadyRetry(tabId, {
-            code: `!!document.querySelector(${JSON.stringify(waitForSelector)})`,
+            code: `(${deepMatchesProbed.toString()})(${JSON.stringify(waitForSelector)})`,
           });
           selOk = !!(r && r[0]);
         } catch {
@@ -2192,10 +2199,10 @@ export class MessageHandler {
       }
       if (waitForText) {
         try {
+          // Shadow-aware (see pageTextProbe): innerText alone never sees
+          // shadow-tree text.
           const r = await execWithReadyRetry(tabId, {
-            code: `((document.body&&document.body.innerText)||"").indexOf(${JSON.stringify(
-              waitForText
-            )})!==-1`,
+            code: `(${pageTextProbe.toString()})(${JSON.stringify(waitForText)})`,
           });
           textOk = !!(r && r[0]);
         } catch {
@@ -2600,12 +2607,13 @@ export class MessageHandler {
     let matched: string | undefined;
 
     while (true) {
-      // Isolated-world probe: return the FIRST needle present in innerText, else
-      // null. CSP-immune (no page-world <script>).
+      // Isolated-world probe: return the FIRST needle present, else null.
+      // CSP-immune (no page-world <script>). Shadow-aware (see pageHasText):
+      // innerText alone never sees text inside a shadow root, so a needle
+      // that only exists in a web component never matched. The probe is
+      // stringified — it must stay fully self-contained.
       const results = await browser.tabs.executeScript(tabId, {
-        code: `(function(){var ns=${JSON.stringify(
-          needles
-        )};var b=document.body&&document.body.innerText;if(!b)return null;for(var i=0;i<ns.length;i++){if(b.indexOf(ns[i])!==-1)return ns[i];}return null;})()`,
+        code: `(${pageHasText.toString()})(document, ${JSON.stringify(needles)})`,
       });
       const hit = results && results[0];
       // The probe returns the matched needle string (possibly "") or null when

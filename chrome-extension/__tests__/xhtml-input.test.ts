@@ -2,6 +2,8 @@
  * @jest-environment-options {"html": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head></head><body></body></html>", "contentType": "application/xhtml+xml"}
  */
 import { performInputAction } from "../injected/action-script";
+import { performPointAction } from "../injected/point-action-script";
+import { typeCharStep } from "../injected/humanize-steps";
 
 /**
  * In an application/xhtml+xml document an element's tagName is its qualified
@@ -72,5 +74,54 @@ describe("fill / type in an XHTML document", () => {
     performInputAction(document, { action: "click", uid: "e1" });
     expect(byId<HTMLInputElement>("c").checked).toBe(true);
     expect(changes).toBe(1);
+  });
+
+  it("type-at types into the input under the point (tagName keeps lowercase here)", async () => {
+    document.body.innerHTML = `<input id="q" type="text" value="ab" />`;
+    const el = byId<HTMLInputElement>("q");
+    // jsdom has no layout/hit-testing: stub elementFromPoint to the input.
+    const orig = document.elementFromPoint;
+    (document as any).elementFromPoint = () => el;
+    try {
+      const res = await performPointAction(document, {
+        action: "type-at",
+        x: 10,
+        y: 10,
+        text: "cd",
+      });
+      expect(res).toMatchObject({ ok: true });
+      expect(el.value).toBe("abcd");
+    } finally {
+      (document as any).elementFromPoint = orig;
+    }
+  });
+
+  it("type-at types into a textarea under the point", async () => {
+    document.body.innerHTML = `<textarea id="t">ab</textarea>`;
+    const el = byId<HTMLTextAreaElement>("t");
+    const orig = document.elementFromPoint;
+    (document as any).elementFromPoint = () => el;
+    try {
+      const res = await performPointAction(document, {
+        action: "type-at",
+        x: 10,
+        y: 10,
+        text: "cd",
+      });
+      expect(res).toMatchObject({ ok: true });
+      expect(el.value).toBe("abcd");
+    } finally {
+      (document as any).elementFromPoint = orig;
+    }
+  });
+
+  it("the humanized per-char step types into a focused XHTML textarea", async () => {
+    document.body.innerHTML = `<textarea id="t" tabindex="0">ab</textarea>`;
+    const el = byId<HTMLTextAreaElement>("t");
+    el.focus();
+    document.execCommand = jest.fn(() => true) as any;
+    const res = await typeCharStep(document, "c");
+    expect(res).toMatchObject({ ok: true });
+    expect(el.value).toBe("abc");
   });
 });

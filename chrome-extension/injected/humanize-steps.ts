@@ -159,7 +159,8 @@ export function typeCharStep(
 
     // Focus inside a shadow tree leaves document.activeElement on the host.
     const active = deepActiveElement(doc);
-    const tag = active ? active.tagName : "";
+    // localName, not tagName: XHTML documents keep the lowercase spelling.
+    const tag = active ? active.localName : "";
     const win = doc.defaultView as (Window & typeof globalThis) | null;
 
     function contentEditableHost(el: Element): boolean {
@@ -170,7 +171,7 @@ export function typeCharStep(
       return ce === "" || ce === "true" || ce === "plaintext-only";
     }
 
-    const isField = tag === "INPUT" || tag === "TEXTAREA";
+    const isField = tag === "input" || tag === "textarea";
     const isCE = !!active && contentEditableHost(active as Element);
     if (!active || (!isField && !isCE)) {
       return { ok: false, error: "No focused field to type into." };
@@ -179,7 +180,7 @@ export function typeCharStep(
 
     function nativeSetValue(target: Element, value: string): void {
       const proto =
-        target.tagName === "TEXTAREA"
+        target.localName === "textarea"
           ? win!.HTMLTextAreaElement.prototype
           : win!.HTMLInputElement.prototype;
       const descriptor = Object.getOwnPropertyDescriptor(proto, "value");

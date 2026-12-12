@@ -369,7 +369,12 @@ mcpServer.tool(
     // so a cold agent immediately knows the page size and when to scope; the
     // truncation / more-available hints fold into that one line. See
     // snapshot-format.ts (extracted so the composed text is unit-testable).
-    return formatSnapshotResult(result);
+    // The query args ride along so a 0-element reply can name the active
+    // filter instead of leaving the agent to guess (see SnapshotQueryEcho).
+    return formatSnapshotResult({
+      ...result,
+      query: { selector, textContains, rootSelector, offset, limit },
+    });
   }
 );
 
