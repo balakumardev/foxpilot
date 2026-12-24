@@ -116,7 +116,7 @@ const FIREFOX_MAIN_WORLD_CSP_MESSAGE =
   'and world:"main" does not retry. Use world:"isolated" (or world:"auto", which falls back to it by itself): ' +
   "it runs through executeScript, which is CSP-immune on Firefox, but it cannot see the page's own JS globals " +
   "and runs synchronously. Reading state with take-snapshot / get-tab-web-content / get-network-requests / " +
-  "get-cookies / the coordinate tools also works.";
+  "get-cookies (default cookie store only) / the coordinate tools also works.";
 
 // handle-dialog and emulate inject a SYNCHRONOUS page-world script (it just
 // installs overrides/shims and writes the result attribute), so the result

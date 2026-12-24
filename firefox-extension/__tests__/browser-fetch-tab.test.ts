@@ -308,6 +308,10 @@ describe("MessageHandler (firefox) — browser-fetch with tabId", () => {
       await expect(handler.handleDecodedMessage(req({ tabId: 7 }))).rejects.toThrow(
         /http\(s\) page|without tabId/
       );
+      // The no-tabId route reads another account for a container tab: say so.
+      await expect(handler.handleDecodedMessage(req({ tabId: 7 }))).rejects.toThrow(
+        /default cookie store/
+      );
       expect(browser.permissions.contains).not.toHaveBeenCalled();
       expect(browser.tabs.create).not.toHaveBeenCalled();
       expect(executeScript()).not.toHaveBeenCalled();
