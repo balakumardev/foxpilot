@@ -209,6 +209,34 @@ describe("MessageHandler", () => {
         });
       });
 
+      it("records the requested cookieStoreId in the audit log, and only when there is one", async () => {
+        (browser.tabs.create as jest.Mock).mockResolvedValue({ id: 125 });
+        const { config } = await browser.storage.local.get("config");
+
+        await messageHandler.handleDecodedMessage({
+          cmd: "open-tab",
+          url: "https://example.com",
+          cookieStoreId: "firefox-container-2",
+          correlationId: "c-audit-container",
+        });
+        await flushToListener();
+        expect(config.auditLog[0]).toMatchObject({
+          toolId: "open-browser-tab",
+          url: "https://example.com",
+          cookieStoreId: "firefox-container-2",
+        });
+
+        config.auditLog = [];
+        await messageHandler.handleDecodedMessage({
+          cmd: "open-tab",
+          url: "https://example.com",
+          correlationId: "c-audit-default",
+        });
+        await flushToListener();
+        expect(config.auditLog).toHaveLength(1);
+        expect(config.auditLog[0]).not.toHaveProperty("cookieStoreId");
+      });
+
       it("rejects a malformed cookieStoreId without opening a tab", async () => {
         await expect(
           messageHandler.handleDecodedMessage({
@@ -237,6 +265,23 @@ describe("MessageHandler", () => {
           'Could not open the tab in cookie store "firefox-container-99": No cookie store exists with ID firefox-container-99. Use a cookieStoreId shown by get-list-of-open-tabs'
         );
         expect(mockClient.sendResourceToServer).not.toHaveBeenCalled();
+      });
+
+      it("does not promise the default container when a private window is in front", async () => {
+        (browser.tabs.create as jest.Mock).mockRejectedValueOnce(
+          new Error("Illegal to set non-private cookieStoreId in a private window")
+        );
+
+        await expect(
+          messageHandler.handleDecodedMessage({
+            cmd: "open-tab",
+            url: "https://example.com",
+            cookieStoreId: "firefox-default",
+            correlationId: "c-private-window",
+          })
+        ).rejects.toThrow(
+          "If a private window is in front and FoxPilot is allowed there, Firefox accepts only firefox-private, and omitting cookieStoreId opens a private tab"
+        );
       });
 
       it("should throw an error if URL does not start with https://", async () => {

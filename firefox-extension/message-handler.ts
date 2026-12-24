@@ -775,6 +775,9 @@ export class MessageHandler {
       timestamp: Date.now(),
       url: contextUrl,
       ...(targetUrl ? { targetUrl } : {}),
+      ...(req.cmd === "open-tab" && req.cookieStoreId !== undefined
+        ? { cookieStoreId: req.cookieStoreId }
+        : {}),
     };
     
     await addAuditLogEntry(auditEntry);
@@ -817,12 +820,17 @@ export class MessageHandler {
       if (cookieStoreId === undefined) {
         throw e;
       }
-      // An unknown container, containers turned off, or a private store with
-      // no private window: Firefox's own wording, plus what to do about it.
+      // An unknown container, containers turned off, or a store that does not
+      // match the front window. When FoxPilot is allowed in private windows and
+      // one is in front, Firefox refuses containers and firefox-default, and
+      // omitting cookieStoreId opens a private tab; otherwise it refuses
+      // firefox-private. Firefox's own wording, plus what to do about it.
       const reason = e instanceof Error ? e.message : String(e);
       throw new Error(
         `Could not open the tab in cookie store "${cookieStoreId}": ${reason}. ` +
-          "Use a cookieStoreId shown by get-list-of-open-tabs, or omit it to use the default container."
+          "Use a cookieStoreId shown by get-list-of-open-tabs. " +
+          "If a private window is in front and FoxPilot is allowed there, Firefox accepts only firefox-private, and omitting cookieStoreId opens a private tab: " +
+          "ask the user to bring a normal window to the front. Otherwise Firefox refuses firefox-private, and omitting cookieStoreId uses the default container."
       );
     }
 

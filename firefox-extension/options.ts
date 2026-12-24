@@ -938,6 +938,9 @@ async function loadAuditLog() {
               /* keep the tab host */
             }
           }
+          if (entry.cookieStoreId) {
+            urlCell.textContent += ` (${entry.cookieStoreId})`;
+          }
         } catch (e) {
           console.error("Invalid URL in audit log entry:", e);
           urlCell.textContent = "Invalid URL";
