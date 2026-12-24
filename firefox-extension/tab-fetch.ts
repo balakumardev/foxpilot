@@ -60,7 +60,7 @@ export function resolveTabFetchTarget(
     throw new Error(
       `Tab ${tabId} has no URL the extension can read, so a fetch cannot run inside it. ` +
         `Point the tab at an http(s) page, or wait for it to load, then retry. ` +
-        `browser-fetch without tabId also works, but it uses the default cookie store, not a container's or a private window's.`
+        `browser-fetch without tabId also works with an absolute URL, but it uses the default cookie store, not a container's or a private window's.`
     );
   }
   if (tab.protocol !== "http:" && tab.protocol !== "https:") {
@@ -68,7 +68,7 @@ export function resolveTabFetchTarget(
       `Tab ${tabId} is showing a ${tab.protocol} page, which extensions cannot run a fetch inside ` +
         `(about:, file: and extension pages are off limits). ` +
         `Navigate it to an http(s) page of the site, or wait for a new tab to load, then retry. ` +
-        `browser-fetch without tabId also works, but it uses the default cookie store, not a container's or a private window's.`
+        `browser-fetch without tabId also works with an absolute URL, but it uses the default cookie store, not a container's or a private window's.`
     );
   }
   let target: URL;
