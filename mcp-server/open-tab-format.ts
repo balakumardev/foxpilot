@@ -6,6 +6,10 @@
 // really opened in. An extension older than this field ignores it and opens the
 // tab in the default container, and its reply does not name a store, so the
 // reply warns instead of claiming the container was used.
+//
+// Without one, the store is named only when it is not the default: omitting
+// cookieStoreId opens a private tab when a private window is in front, and the
+// agent needs to know that.
 export function formatOpenTabResult(result: {
   url: string;
   tabId: number | undefined;
@@ -20,7 +24,10 @@ export function formatOpenTabResult(result: {
   const text = `${result.url} opened in tab id ${result.tabId}`;
   const requested = result.requestedCookieStoreId;
   if (requested === undefined) {
-    return text;
+    const store = result.cookieStoreId;
+    return store === undefined || store === "firefox-default"
+      ? text
+      : `${text} (cookieStoreId=${store})`;
   }
   if (result.cookieStoreId === requested) {
     return `${text} (cookieStoreId=${requested})`;

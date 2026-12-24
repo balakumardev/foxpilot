@@ -296,6 +296,14 @@ describe("MessageHandler (firefox) — browser-fetch with tabId", () => {
       expect(executeScript()).not.toHaveBeenCalled();
     });
 
+    it("a tab with no readable URL says which cookie store the no-tabId route uses", async () => {
+      (browser.tabs.get as jest.Mock).mockResolvedValue({ id: 7 });
+      await expect(handler.handleDecodedMessage(req({ tabId: 7 }))).rejects.toThrow(
+        /no URL the extension can read.*default cookie store/s
+      );
+      expect(executeScript()).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["about:addons", /about: page/],
       ["about:blank", /about: page/],
@@ -307,6 +315,10 @@ describe("MessageHandler (firefox) — browser-fetch with tabId", () => {
       await expect(handler.handleDecodedMessage(req({ tabId: 7 }))).rejects.toThrow(msg);
       await expect(handler.handleDecodedMessage(req({ tabId: 7 }))).rejects.toThrow(
         /http\(s\) page|without tabId/
+      );
+      // The no-tabId route reads another account for a container tab: say so.
+      await expect(handler.handleDecodedMessage(req({ tabId: 7 }))).rejects.toThrow(
+        /default cookie store/
       );
       expect(browser.permissions.contains).not.toHaveBeenCalled();
       expect(browser.tabs.create).not.toHaveBeenCalled();

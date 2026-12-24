@@ -7,6 +7,7 @@ import {
   SNAPSHOT_SETTLE_SHELL_MS,
 } from "@foxpilot/common";
 import { ExtensionConfig } from "../extension-config";
+import * as extensionConfig from "../extension-config";
 import { addConsoleEntry, clearConsoleEntries } from "../console-capture";
 import {
   onBeforeRequestRecord,
@@ -234,9 +235,62 @@ describe("MessageHandler", () => {
             correlationId: "c-unknown-store",
           })
         ).rejects.toThrow(
-          'Could not open the tab in cookie store "firefox-container-99": No cookie store exists with ID firefox-container-99. Use a cookieStoreId shown by get-list-of-open-tabs'
+          'Could not open the tab in cookie store "firefox-container-99": No cookie store exists with ID firefox-container-99. ' +
+            "Use a cookieStoreId shown by get-list-of-open-tabs, or omit it. A normal window refuses firefox-private. " +
+            "If FoxPilot is allowed in private windows and a private window is in front, every other id is refused " +
+            "and omitting it opens a private tab."
         );
         expect(mockClient.sendResourceToServer).not.toHaveBeenCalled();
+      });
+
+      it("records the requested container in the audit log", async () => {
+        const audit = jest
+          .spyOn(extensionConfig, "addAuditLogEntry")
+          .mockResolvedValue(undefined);
+        (browser.tabs.create as jest.Mock).mockResolvedValue({ id: 125 });
+
+        await messageHandler.handleDecodedMessage({
+          cmd: "open-tab",
+          url: "https://example.com",
+          cookieStoreId: "firefox-container-2",
+          correlationId: "c-audit-container",
+        });
+        await messageHandler.handleDecodedMessage({
+          cmd: "open-tab",
+          url: "https://example.com",
+          correlationId: "c-audit-default",
+        });
+
+        expect(audit.mock.calls[0][0]).toMatchObject({
+          command: "open-tab",
+          url: "https://example.com",
+          cookieStoreId: "firefox-container-2",
+        });
+        expect(audit.mock.calls[1][0]).not.toHaveProperty("cookieStoreId");
+        audit.mockRestore();
+      });
+
+      it("lists a refused container open in the audit log too", async () => {
+        const audit = jest
+          .spyOn(extensionConfig, "addAuditLogEntry")
+          .mockResolvedValue(undefined);
+        (browser.tabs.create as jest.Mock).mockRejectedValueOnce(
+          new Error("No cookie store exists with ID firefox-container-99")
+        );
+
+        await expect(
+          messageHandler.handleDecodedMessage({
+            cmd: "open-tab",
+            url: "https://example.com",
+            cookieStoreId: "firefox-container-99",
+            correlationId: "c-audit-refused",
+          })
+        ).rejects.toThrow("Could not open the tab");
+
+        expect(audit.mock.calls[0][0]).toMatchObject({
+          cookieStoreId: "firefox-container-99",
+        });
+        audit.mockRestore();
       });
 
       it("should throw an error if URL does not start with https://", async () => {

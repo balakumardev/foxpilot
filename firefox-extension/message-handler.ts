@@ -116,7 +116,7 @@ const FIREFOX_MAIN_WORLD_CSP_MESSAGE =
   'and world:"main" does not retry. Use world:"isolated" (or world:"auto", which falls back to it by itself): ' +
   "it runs through executeScript, which is CSP-immune on Firefox, but it cannot see the page's own JS globals " +
   "and runs synchronously. Reading state with take-snapshot / get-tab-web-content / get-network-requests / " +
-  "get-cookies / the coordinate tools also works.";
+  "get-cookies (default cookie store only) / the coordinate tools also works.";
 
 // handle-dialog and emulate inject a SYNCHRONOUS page-world script (it just
 // installs overrides/shims and writes the result attribute), so the result
@@ -775,6 +775,11 @@ export class MessageHandler {
       timestamp: Date.now(),
       url: contextUrl,
       ...(targetUrl ? { targetUrl } : {}),
+      // The container the agent ASKED for: this entry is written before the tab
+      // is opened, so a refused open is listed too.
+      ...(req.cmd === "open-tab" && req.cookieStoreId
+        ? { cookieStoreId: req.cookieStoreId }
+        : {}),
     };
     
     await addAuditLogEntry(auditEntry);
@@ -817,12 +822,17 @@ export class MessageHandler {
       if (cookieStoreId === undefined) {
         throw e;
       }
-      // An unknown container, containers turned off, or a private store with
-      // no private window: Firefox's own wording, plus what to do about it.
+      // An unknown container, containers turned off, or a store that does not
+      // match the window Firefox picks. The tab opens in the front window, which
+      // is a private one only when FoxPilot is allowed in private windows. A
+      // private window takes only the private store, a normal window every
+      // store but that one. Firefox's own wording, plus what to do about it.
       const reason = e instanceof Error ? e.message : String(e);
       throw new Error(
         `Could not open the tab in cookie store "${cookieStoreId}": ${reason}. ` +
-          "Use a cookieStoreId shown by get-list-of-open-tabs, or omit it to use the default container."
+          "Use a cookieStoreId shown by get-list-of-open-tabs, or omit it. A normal window refuses firefox-private. " +
+          "If FoxPilot is allowed in private windows and a private window is in front, every other id is refused " +
+          "and omitting it opens a private tab."
       );
     }
 

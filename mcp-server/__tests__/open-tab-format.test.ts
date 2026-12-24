@@ -16,6 +16,12 @@ describe("formatOpenTabResult", () => {
     ).toBe("https://a.example.test/ opened in tab id 5");
   });
 
+  it("names a non-default store even when none was requested", () => {
+    expect(formatOpenTabResult({ url, tabId: 5, cookieStoreId: "firefox-private" })).toBe(
+      "https://a.example.test/ opened in tab id 5 (cookieStoreId=firefox-private)"
+    );
+  });
+
   it("names the container when the extension confirms it", () => {
     expect(
       formatOpenTabResult({

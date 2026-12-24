@@ -945,6 +945,9 @@ async function loadAuditLog() {
       } else {
         urlCell.textContent = "-";
       }
+      if (entry.cookieStoreId) {
+        urlCell.textContent += ` (${entry.cookieStoreId})`;
+      }
       row.appendChild(urlCell);
 
       tbody.appendChild(row);
