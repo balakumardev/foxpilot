@@ -134,7 +134,9 @@ installNudges(mcpServer);
 mcpServer.tool(
   "open-browser-tab",
   "Open a new tab in the user's browser (useful when the user asks to open a website). The URL must be https, or http only for localhost. " +
-    "Firefox only: pass cookieStoreId to open it in a container (its own cookies and logins).",
+    "Firefox only: pass cookieStoreId to open it in a container (its own cookies and logins). " +
+    "get-cookies, stream-start and browser-fetch without tabId never use a container's cookies, so they can answer for a different account than the tab shows. " +
+    "To make a request as the container, give browser-fetch the tabId of a tab in it.",
   {
     url: navUrl,
     cookieStoreId: z
@@ -144,7 +146,8 @@ mcpServer.tool(
       .describe(
         "Firefox only (Chrome/Edge reject it): the container to open the tab in, e.g. \"firefox-container-2\", or \"firefox-default\" for no container. " +
           "Take the id from the cookieStoreId= shown on a get-list-of-open-tabs line for a tab already in that container. " +
-          "Container names are not visible to FoxPilot. Omit for the default container."
+          "Container names are not visible to FoxPilot. Omit for the browser's default: no container, " +
+          "or a private tab if FoxPilot is allowed in private windows and one is in front."
       ),
   },
   async ({ url, cookieStoreId }) => {
@@ -1229,7 +1232,7 @@ mcpServer.tool(
 
 mcpServer.tool(
   "get-cookies",
-  "Read the browser's cookie jar INCLUDING httpOnly cookies (which document.cookie cannot see). Runs in the extension background, so the visited page's CSP does not apply. Narrow with 'url', 'domain', a single 'name', and/or 'names' (an array of cookie names — the union is returned); omit all to return every cookie the extension is permitted to see. Requires the user to enable Automation Mode and grant host permission for the domain. Note: cookie values are sensitive credentials — handle them with care.",
+  "Read the browser's cookie jar INCLUDING httpOnly cookies (which document.cookie cannot see). Runs in the extension background, so the visited page's CSP does not apply. Narrow with 'url', 'domain', a single 'name', and/or 'names' (an array of cookie names — the union is returned); omit all to return every cookie the extension is permitted to see. Firefox: only the default cookie store is read, never a container's or a private window's. Requires the user to enable Automation Mode and grant host permission for the domain. Note: cookie values are sensitive credentials — handle them with care.",
   {
     url: z.string().optional(),
     domain: z.string().optional(),
@@ -1265,7 +1268,7 @@ mcpServer.tool(
 mcpServer.tool(
   "browser-fetch",
   'Fetch a URL from the browser and return the status, headers and body. It runs in one of two contexts. ' +
-    '(1) Default, no tabId: the extension BACKGROUND. The visited page\'s CSP and CORS do not apply (host permission covers the target), and with credentials:"include" (the default) or useSessionCookies it sends that site\'s cookies from the browser\'s own jar, httpOnly ones included. It is NOT the page: the request\'s Origin is the extension\'s (chrome-extension://... or moz-extension://...) and it has no page Referer, so an API that checks Origin, Referer or a CSRF token can answer 403/401, often with an EMPTY body. It is not WAF-proof either. ' +
+    '(1) Default, no tabId: the extension BACKGROUND. The visited page\'s CSP and CORS do not apply (host permission covers the target), and with credentials:"include" (the default) or useSessionCookies it sends that site\'s cookies from the browser\'s own jar, httpOnly ones included. It is NOT the page: the request\'s Origin is the extension\'s (chrome-extension://... or moz-extension://...) and it has no page Referer, so an API that checks Origin, Referer or a CSRF token can answer 403/401, often with an EMPTY body. It is not WAF-proof either. On Firefox the cookies are those of the default cookie store, never a container\'s: use tabId for that. ' +
     '(2) With tabId: the fetch runs INSIDE that tab (Chrome: the extension\'s isolated content-script world; Firefox: the page-principal content.fetch) and is sent as the page: the page\'s Origin, Referer and cookies, credentials defaulting to "same-origin", relative URLs resolved against the tab. To call a same-site API exactly as the page would, pass the tabId of a tab on that site. The tab must show an http(s) page; a cross-origin target is subject to normal CORS there, and a strict page CSP connect-src may also apply; useSessionCookies has no effect (the page\'s own cookies are sent). The reply then starts with a line saying it ran inside the tab. ' +
     'Provide EITHER "body" (UTF-8 text) or "bodyBase64" (binary). Requires Automation Mode and host permission for the site (the tab\'s site with tabId, else the target). timeoutMs defaults to 30000 and the whole call is cut off at 45 s. IMPORTANT: a non-2xx status (e.g. 403) is a SUCCESSFUL result, not an error — only a network failure/timeout/permission denial is an error.',
   {
@@ -1296,7 +1299,7 @@ mcpServer.tool(
 
 mcpServer.tool(
   "stream-start",
-  "Open an SSE/chunked-transfer request from the extension background and return a streamId once the response HEADERS arrive (NOT once the body completes — a streaming body never completes). The streamId model exists because a single MCP call cannot stream. Same background-context semantics as browser-fetch without tabId (immune to the page's CSP and CORS, uses the browser's cookie jar, credentials/useSessionCookies/redirect), including that the request carries the extension's Origin and no page Referer, not the app's. After it returns, drain buffered frames with stream-poll (pass the streamId and a sinceIndex cursor) and call stream-close when you are done. Requires Automation Mode + host permission.",
+  "Open an SSE/chunked-transfer request from the extension background and return a streamId once the response HEADERS arrive (NOT once the body completes — a streaming body never completes). The streamId model exists because a single MCP call cannot stream. Same background-context semantics as browser-fetch without tabId (immune to the page's CSP and CORS, uses the browser's cookie jar, credentials/useSessionCookies/redirect), including that the request carries the extension's Origin and no page Referer, not the app's, and that on Firefox it never uses a container's cookies. After it returns, drain buffered frames with stream-poll (pass the streamId and a sinceIndex cursor) and call stream-close when you are done. Requires Automation Mode + host permission.",
   {
     url: z.string(),
     method: z.string().optional(),

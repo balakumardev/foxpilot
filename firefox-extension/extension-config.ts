@@ -383,6 +383,8 @@ export interface AuditLogEntry {
   // is the URL that was fetched (absolute; a relative one is resolved against the
   // tab).
   targetUrl?: string;
+  // open-browser-tab with a cookieStoreId: the cookie store (container) asked for.
+  cookieStoreId?: string;
 }
 
 // Extended config interface
