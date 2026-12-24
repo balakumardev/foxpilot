@@ -134,7 +134,9 @@ installNudges(mcpServer);
 mcpServer.tool(
   "open-browser-tab",
   "Open a new tab in the user's browser (useful when the user asks to open a website). The URL must be https, or http only for localhost. " +
-    "Firefox only: pass cookieStoreId to open it in a container (its own cookies and logins).",
+    "Firefox only: pass cookieStoreId to open it in a container (its own cookies and logins). " +
+    "get-cookies, stream-start, and browser-fetch without tabId, still use the default cookie store, so they can read a different account than the container tab: " +
+    "to fetch as the container's account, pass the new tab's id as tabId to browser-fetch.",
   {
     url: navUrl,
     cookieStoreId: z
@@ -144,7 +146,7 @@ mcpServer.tool(
       .describe(
         "Firefox only (Chrome/Edge reject it): the container to open the tab in, e.g. \"firefox-container-2\", or \"firefox-default\" for no container. " +
           "Take the id from the cookieStoreId= shown on a get-list-of-open-tabs line for a tab already in that container. " +
-          "Container names are not visible to FoxPilot. Omit for the default container."
+          "Container names are not visible to FoxPilot. Omit for the default container (or a private tab, if a private window is in front and FoxPilot is allowed there)."
       ),
   },
   async ({ url, cookieStoreId }) => {
