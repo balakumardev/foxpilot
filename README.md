@@ -315,6 +315,10 @@ Tell your assistant "report this FoxPilot bug" (or "suggest a FoxPilot feature")
 - **Rate limits and your IP address.** The service limits reports per network and per day. Your IP address is used only for that: it is stored as a keyed hash, not as the address, for up to two days.
 - **Turn it off or point it elsewhere.** Set `FOXPILOT_FEEDBACK=off` in the MCP server's environment to make the tool refuse to send. Set `FOXPILOT_FEEDBACK_URL` to send to your own deployment of [`feedback-worker/`](./feedback-worker) instead (https, or http on loopback only).
 
+## Contributors
+
+- [@Aohzan](https://github.com/Aohzan): Firefox container support ([#7](https://github.com/balakumardev/foxpilot/pull/7))
+
 ## Author
 
 FoxPilot is built and maintained by **Bala Kumar** — [@balakumardev](https://github.com/balakumardev) · mail@balakumar.dev
